@@ -305,10 +305,29 @@ export function useAufladungBewegungen(shopId: string, dayCount = 180, since?: s
       if (since && since < cutoffIso) cutoffIso = since;
       // Via security-definer-RPC: liefert nur typ/beschreibung/betrag/datum,
       // damit Mitarbeiter keine alten Protokolle einsehen koennen.
-      const { data, error } = await supabase.rpc('get_aufladung_bewegungen', {
-        _shop_id: shopId,
-        _since: cutoffIso,
-      });
+      //
+      // Wichtig: PostgREST cappt Responses standardmaessig auf 1000 Zeilen.
+      // Bei ueber ~200 Bewegungs-Tagen wird das Fenster also abgeschnitten
+      // und einzelne Einlagen/Entnahmen fallen aus der Saldo-Berechnung
+      // -> Anzeige oben zeigt falsche Zahlen. Deshalb seitenweise holen,
+      // bis die Seite kleiner als pageSize ist.
+      const pageSize = 1000;
+      const collected: Array<{ typ: 'einlage' | 'entnahme'; beschreibung: string | null; betrag: number | string; datum: string }> = [];
+      let page = 0;
+      let error: unknown = null;
+      // Max 50 Seiten als Sicherheitsnetz (= 50 000 Zeilen)
+      for (; page < 50; page++) {
+        const from = page * pageSize;
+        const to = from + pageSize - 1;
+        const res = await supabase
+          .rpc('get_aufladung_bewegungen', { _shop_id: shopId, _since: cutoffIso })
+          .range(from, to);
+        if (res.error) { error = res.error; break; }
+        const chunk = (res.data ?? []) as typeof collected;
+        collected.push(...chunk);
+        if (chunk.length < pageSize) break;
+      }
+      const data = error ? null : collected;
       if (error) {
         // Fallback fuer den Fall, dass die Migration 0010 noch nicht in
         // der DB ist: alter Pfad via direkter Tabellen-Abfrage.
