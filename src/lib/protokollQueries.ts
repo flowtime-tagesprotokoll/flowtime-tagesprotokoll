@@ -321,6 +321,9 @@ export function useAufladungBewegungen(shopId: string, dayCount = 180, since?: s
         const to = from + pageSize - 1;
         const res = await supabase
           .rpc('get_aufladung_bewegungen', { _shop_id: shopId, _since: cutoffIso })
+          // Deterministische Sortierung ist zwingend, damit die Pagination
+          // kein Blatt zwischen zwei Seiten verliert oder doppelt zieht.
+          .order('datum', { ascending: true })
           .range(from, to);
         if (res.error) { error = res.error; break; }
         const chunk = (res.data ?? []) as typeof collected;
